@@ -1,0 +1,11 @@
+# Where did my free space go? Quiet snapshots of the drives, and a map of
+# bubbles that shows what grew since yesterday, last week or any moment.
+id = "space-tracker"
+name = "Space Tracker"
+icon = "chart-donut"
+size = "wide"
+run = ["python", "main.py"]
+page_size = [460, 380]
+description = "Shows what ate your free space: a map of bubbles with everything that grew in the last day, week or since any moment, system files too. Delete what you don't need, with a question first."
+author = "Lujlap"
+version = "1.0.0"
