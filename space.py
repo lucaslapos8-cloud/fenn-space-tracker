@@ -14,6 +14,7 @@ NO_WINDOW = 0x08000000
 REFS = ["System.dll", "System.Core.dll", "System.Xaml.dll", "System.Web.Extensions.dll", "System.Windows.Forms.dll", "System.Drawing.dll"]
 WPF = ["PresentationFramework.dll", "PresentationCore.dll", "WindowsBase.dll"]
 _building = threading.Lock()
+scanning = {}           # the look at a drive that is under way
 
 
 def e64(s):
@@ -70,8 +71,29 @@ def scan(data_dir, drive, at):
     """One snapshot, in Windows' background mode: whatever else runs goes first."""
     snaps = os.path.join(data_dir, "snaps")
     os.makedirs(snaps, exist_ok=True)
-    code, _ = run(data_dir, "scan", drive, os.path.join(snaps, "%s-%d.gz" % (drive[0], at)), 2, 1, timeout=1800)
-    return code == 0
+    file = os.path.join(snaps, "%s-%d.gz" % (drive[0], at))
+    p = subprocess.Popen([build(data_dir), "scan", drive, file, "2", "1", "tied"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, creationflags=NO_WINDOW)      # tied: it ends when this plugin does
+    scanning.update(drive=drive, proc=p)
+    try:
+        return p.wait(1800) == 0
+    except subprocess.TimeoutExpired:
+        p.kill()
+        return False
+    finally:
+        scanning.clear()
+        p.stdin.close()
+        if p.poll() != 0:
+            try:
+                os.remove(file + ".new")
+            except OSError:
+                pass
+
+
+def stop_scan(drive):
+    """Ends a look at this drive that is under way."""
+    p = scanning.get("proc")
+    if p and scanning.get("drive") == drive:
+        p.kill()
 
 
 def past(data_dir, drive):
@@ -104,7 +126,7 @@ class Window(object):
             except (OSError, ValueError):
                 pass
 
-    def open(self, dark, drive, hours, look):
+    def open(self, dark, drive, hours, look, drives):
         p = self.proc
         if p and p.poll() is None:
             try:
@@ -113,7 +135,7 @@ class Window(object):
                 return
             except (OSError, ValueError):
                 pass
-        threading.Thread(target=self._run, args=(["window", self.data_dir, "1" if dark else "0", drive, str(hours), look],), daemon=True).start()
+        threading.Thread(target=self._run, args=(["window", self.data_dir, "1" if dark else "0", drive, str(hours), look, ",".join(drives)],), daemon=True).start()
 
     def nudge(self, place, words, more, look):
         threading.Thread(target=self._run, args=(["nudge"] + place + [e64(words), e64(more), look], True), daemon=True).start()

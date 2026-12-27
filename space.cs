@@ -95,6 +95,9 @@ static class Walk {
     [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool GetDiskFreeSpaceEx(string p, out long mine, out long size, out long free);
 
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool DeviceIoControl(IntPtr h, uint what, byte[] a, int an, byte[] b, int bn, out int n, IntPtr o);
+    /// A hard disk with a turning plate: two readers in the background instead of eight. That is quieter, and hardly slower.
+    public static bool Spins(string drive) { IntPtr h = CreateFile(@"\\.\" + drive.Substring(0, 2), 0, 7, IntPtr.Zero, 3, 0, IntPtr.Zero); if (h == new IntPtr(-1)) return false; try { var ask = new byte[12]; ask[0] = 7; var got = new byte[12]; int n; return DeviceIoControl(h, 0x2D1400, ask, 12, got, 12, out n, IntPtr.Zero) && got[8] != 0; } finally { CloseHandle(h); } }
     sealed class Job { public string Path; public Node N; public bool Once; }
     static int pending, denied, count; static long started;
     static readonly ConcurrentStack<Job> todo = new ConcurrentStack<Job>(), later = new ConcurrentStack<Job>();
@@ -772,22 +775,22 @@ sealed class Lane {
 // out: deleted|b64 path|size   emptied|drive   period|hours   scanned|drive   closed          in: front   (tests: press|b64, pick|b64 title, shot|b64 file)
 sealed class Map : Pane {
     const double W = 1200, H = 776, SideW = 330, Left0 = 26, FieldW = W - SideW, PanelW = FieldW - Left0 - 20, FieldY = 104, FieldH = 486, ChartY = 636, ChartH = 86;
-    public static Map Self; readonly string data; string drive; double hours; bool since; readonly string[] drives;
+    public static Map Self; readonly string data; string drive; double hours; bool since; string[] drives;
     readonly Canvas root = new Canvas(), field = new Canvas(), side = new Canvas(), listView = new Canvas(), infoView = new Canvas(), chart = new Canvas(), lines = new Canvas(), frame_ = new Canvas(), sheet = new Canvas(), crumbs = new Canvas();
     TextBlock free, change, status, wait, again; readonly StackPanel driveChips = new StackPanel { Orientation = Orientation.Horizontal }, timeChips = new StackPanel { Orientation = Orientation.Horizontal };
     readonly List<Bubble> bubbles = new List<Bubble>(); readonly Stopwatch clock = Stopwatch.StartNew(); double last; bool moving; Report report; Grown here; Bubble chosen, center; bool scanning; readonly Border tag = new Border { CornerRadius = new CornerRadius(11), Padding = new Thickness(11, 5, 11, 6), IsHitTestVisible = false, Opacity = 0 }; readonly Spring tagOn = new Spring(0, 0.18, 1); Bubble tagged; Color warm, good;
     readonly Spring info = new Spring(0, 0.34, 1), sheetOn = new Spring(0, 0.26, 1), toastOn = new Spring(0, 0.30, 1), busy = new Spring(0, 0.3, 1); Border card_, toast; readonly Ellipse[] dots = new Ellipse[3]; double toastTill = -1; Action onToast;
 
-    public Map(string data, string drive, double hours) : base("Space Tracker", W, H) {
+    public Map(string data, string drive, double hours, string list) : base("Space Tracker", W, H) {
         Self = this; this.data = data; this.drive = drive; this.hours = hours;
-        drives = DriveInfo.GetDrives().Where(d => { try { return d.DriveType == DriveType.Fixed && d.IsReady; } catch { return false; } }).Select(d => d.Name.Substring(0, 2)).ToArray();
+        drives = list.Split(',');      // only the drives you let it watch: asking the others anything could wake them
         Content = root; field.Width = PanelW; field.Height = FieldH; field.Background = Brushes.Transparent; field.Clip = new RectangleGeometry(new Rect(0, 0, PanelW, FieldH), 26, 26); field.MouseLeftButtonDown += (s, e) => { if (tray != null) Shut(); Choose(null); }; field.MouseMove += (s, e) => Near(e.GetPosition(field)); field.MouseLeave += (s, e) => { if (tray != null && awaySince < 0) { awaySince = clock.Elapsed.TotalSeconds; Wake(); } }; Panel.SetZIndex(plate, 3); lines.IsHitTestVisible = false; Panel.SetZIndex(lines, -1); Panel.SetZIndex(tag, 5);
         chart.Width = FieldW; chart.Height = ChartH + 40; chart.Background = Brushes.Transparent; side.Width = SideW; side.Height = H; side.ClipToBounds = true; foreach (var v in new[] { sideGlow, listView, infoView, lookView, sideBar }) { v.Width = SideW; v.Height = v == sideBar ? 50 : H; side.Children.Add(v); }
         toast = new Border { CornerRadius = new CornerRadius(20), Background = UI.Brush(dark ? UI.Hex("#3A3A40") : UI.Hex("#26262B")), Padding = new Thickness(18, 10, 18, 11), Opacity = 0, Visibility = Visibility.Collapsed }; 
         sheet.Width = W; sheet.Height = H; sheet.Background = UI.Brush(Color.FromArgb(dark ? (byte)0x99 : (byte)0x66, 0, 0, 0)); sheet.Opacity = 0; sheet.Visibility = Visibility.Collapsed; sheet.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
         foreach (var v in new[] { under, frame_, field, crumbs, ways, over, chart, side }) root.Children.Add(v); Panel.SetZIndex(laneView, -2); UI.Put(root, ways, Left0 + PanelW - 214, FieldY + 13); foreach (UIElement v in new UIElement[] { toast, sheet, veil }) root.Children.Add(v); UI.Put(root, frame_, Left0, FieldY); UI.Put(root, field, Left0, FieldY); UI.Put(root, crumbs, Left0 + 14, FieldY + 13); UI.Put(root, chart, 0, ChartY); UI.Put(root, side, FieldW, 0); UI.Put(root, veil, 0, 0); UI.Put(under, driveChips, 0, 18); UI.Put(under, timeChips, 0, 56);
         PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) { if (sheetOn.To > 0) Unask(); else if (looking) Looking(false); else if (chosen != null) Choose(null); else if (timed) Timed(false); else if (here != null && here != report.Root) Up(); else Close(); e.Handled = true; } else if ((e.Key == Key.Back || e.Key == Key.BrowserBack) && sheetOn.To == 0) { if (timed) Timed(false); else Up(); e.Handled = true; } else if (e.Key == Key.Delete && chosen != null && sheetOn.To == 0) { Ask(chosen.G); e.Handled = true; } else if (e.Key == Key.F5) { Scan(); e.Handled = true; } };
-        Dress(); LookPanel(); Closed += (s, e) => { Out.Say("closed"); Application.Current.Shutdown(); };
+        Dress(); LookPanel(); Closed += (s, e) => { StopScan(); Out.Say("closed"); Application.Current.Shutdown(); };
         Fresh(); ScanSoon();
     }
     readonly Canvas laneView = new Canvas { IsHitTestVisible = false }, ways = new Canvas(); readonly Spring laneOn = new Spring(0, 0.40, 1); bool timed; Lane lane; readonly Canvas under = new Canvas(), over = new Canvas { IsHitTestVisible = false }, sideGlow = new Canvas { IsHitTestVisible = false }, sideBar = new Canvas(), lookView = new Canvas(); readonly Image veil = new Image { IsHitTestVisible = false, Stretch = Stretch.Fill, Width = W, Height = H, Opacity = 0, Visibility = Visibility.Collapsed }; readonly Spring veilOn = new Spring(0, 0.42, 1), lookOn = new Spring(0, 0.34, 1); bool looking; List<Spot> laid;
@@ -820,7 +823,7 @@ sealed class Map : Pane {
         b.MouseEnter += (s, e) => b.Opacity = 0.85; b.MouseLeave += (s, e) => b.Opacity = 1; b.MouseLeftButtonDown += (s, e) => e.Handled = true; b.MouseLeftButtonUp += (s, e) => { e.Handled = true; a(); }; return b;
     }
     void Chips() {
-        driveChips.Children.Clear(); if (drives.Length > 1) foreach (var d in drives) { string k = d; driveChips.Children.Add(Chip(d, d == drive, () => { if (drive == k) return; drive = k; since = false; if (hours != 0 && !spans.Contains(hours)) hours = 48; Chips(); Chart(); Fresh(); ScanSoon(); })); }
+        driveChips.Children.Clear(); if (drives.Length > 1) foreach (var d in drives) { string k = d; driveChips.Children.Add(Chip(d, d == drive, () => { if (drive == k) return; StopScan(); drive = k; since = false; if (hours != 0 && !spans.Contains(hours)) hours = 48; Chips(); Chart(); Fresh(); ScanSoon(); })); }
         driveChips.Measure(new Size(700, 40)); Canvas.SetLeft(driveChips, FieldW - 17 - driveChips.DesiredSize.Width);
         timeChips.Children.Clear(); for (int i = 0; i < spans.Length; i++) { double h = spans[i]; timeChips.Children.Add(Chip(spanNames[i], !since && hours == h, () => { since = false; hours = h; if (h == 0 && timed) { timed = false; laneOn.To = 0; Ways(); Wake(); } Out.Say("period|" + h.ToString("0", CultureInfo.InvariantCulture)); Chips(); Chart(); Fresh(); })); }
         if (since) timeChips.Children.Insert(0, Chip("Since " + When(Snap.Now - (long)(hours * 3600)), true, () => { }));
@@ -851,12 +854,17 @@ sealed class Map : Pane {
     }
     void Marks() { var r = report; if (r != null && r.Mode != "all" && !dragging && line_.Count > 1) { if (r.From >= t0) Mark(r.From); } else if (mark != null) mark.Visibility = Visibility.Collapsed; }
     void Waiting() { bool nothing = bubbles.All(b => b.Gone || b.Hub || b.Dot) && !(timed && lane != null); wait.Text = !nothing ? "" : scanning ? "Looking at every file once. This takes a few seconds." : report == null ? "This drive couldn\u2019t be read." : report.Mode == "exact" ? "Nothing grew here." : "Nothing new here."; busy.To = scanning ? 1 : 0; again.Visibility = scanning ? Visibility.Collapsed : Visibility.Visible; if (report != null) again.ToolTip = "Last look: " + When(report.At); Wake(); }
+    /// A look at a drive you have turned away from ends at once. It also ends when this window goes, however it goes: see "tied" in Main.
+    volatile Process scanner; volatile bool stopped;
+    void StopScan() { if (!scanning) return; stopped = true; try { var p = scanner; if (p != null) p.Kill(); } catch { } }
+    /// Another choice on the plugin's page while the map is open.
+    public void Watch(string list) { drives = list.Split(','); if (!drives.Contains(drive)) { StopScan(); drive = drives[0]; since = false; Chips(); Chart(); Fresh(); ScanSoon(); } else Chips(); }
     void ScanSoon() { if (Environment.GetEnvironmentVariable("FENN_SPACE_NOSCAN") == null && !Snap.Fresh(data, drive)) Scan(); }
     public void Scan() {
-        if (scanning) return; scanning = true; string d = drive; string file = Path.Combine(data, "snaps", d.Substring(0, 1).ToUpperInvariant() + "-" + Snap.Now + ".gz"); Directory.CreateDirectory(Path.GetDirectoryName(file)); Waiting();
+        if (scanning) return; scanning = true; stopped = false; scanner = null; string d = drive; string file = Path.Combine(data, "snaps", d.Substring(0, 1).ToUpperInvariant() + "-" + Snap.Now + ".gz"); Directory.CreateDirectory(Path.GetDirectoryName(file)); Waiting();
         ThreadPool.QueueUserWorkItem(x => {
-            bool ok = false; try { using (var p = Process.Start(new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName, "scan " + d + " \"" + file + "\" 8 0") { UseShellExecute = false, CreateNoWindow = true })) { p.WaitForExit(); ok = p.ExitCode == 0; } } catch { }
-            Dispatcher.BeginInvoke(new Action(() => { scanning = false; if (ok) Out.Say("scanned|" + d); if (d == drive) { Chart(); Fresh(); } else Scan(); Waiting(); }));
+            bool ok = false; try { using (var p = Process.Start(new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName, "scan " + d + " \"" + file + "\" " + (Walk.Spins(d) ? "2 1" : "8 0") + " tied") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true })) { scanner = p; if (stopped) p.Kill(); p.WaitForExit(); ok = p.ExitCode == 0; } } catch { } scanner = null; if (!ok) try { File.Delete(file + ".new"); } catch { }
+            Dispatcher.BeginInvoke(new Action(() => { scanning = false; if (ok) Out.Say("scanned|" + d); if (d == drive && !stopped) { Chart(); Fresh(); } else ScanSoon(); Waiting(); }));
         });
     }
 
@@ -1174,6 +1182,7 @@ static class Program {
     static object Line(Grown g) { return new Dictionary<string, object> { { "title", g.Title }, { "path", g.Path }, { "delta", g.Delta }, { "size", g.Size }, { "special", g.Special }, { "kind", g.Special == "" ? Know.Kind(g.Path) : 7 }, { "may", g.Special == "" ? Know.May(g.Path, null) : 0 }, { "created", g.Created } }; }
     [STAThread] static int Main(string[] a) {
         if (a.Length > 0 && a[0] == "scan") {
+            if (a.Length > 5 && a[5] == "tied") new Thread(() => { try { while (Console.In.ReadLine() != null) { } } catch { } Environment.Exit(4); }) { IsBackground = true }.Start();       // ends with the program that asked for it
             var s = Walk.Run(a[1], int.Parse(a[3]), a[4] == "1"); if (s.Count == 0) return 2; s.Save(a[2]);
             Out.Say("done\t" + s.At + "\t" + s.Free + "\t" + s.Size + "\t" + s.Count + "\t" + s.Denied + "\t" + s.Took.ToString("0.0", CultureInfo.InvariantCulture)); return 0;
         }
@@ -1192,7 +1201,7 @@ static class Program {
         if (a.Length > 4 && a[0] == "window") {
             try { SetCurrentProcessExplicitAppUserModelID("Lujlap.SpaceTracker"); } catch { }       // one place in the taskbar, also after an update
             SetProcessDPIAware(); var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; app.DispatcherUnhandledException += (x, e) => { Out.Say("error|" + e.Exception.ToString().Replace('\n', ' ').Replace('\r', ' ')); e.Handled = true; };
-            Theme.Set(a.Length > 5 ? a[5] : "", a[2] == "1"); var m = new Map(a[1], a[3], double.Parse(a[4], CultureInfo.InvariantCulture)); m.Show(); m.Forward(); Listen(app, l => { if (l == "front") m.Forward(); else if (l.StartsWith("fenn|") && l.Split('|').Length > 3) m.FromFenn(l.Split('|')); else if (Testing) m.Test(l.Split('|')); }); app.Run(); return 0;
+            Theme.Set(a.Length > 5 ? a[5] : "", a[2] == "1"); var m = new Map(a[1], a[3], double.Parse(a[4], CultureInfo.InvariantCulture), a.Length > 6 ? a[6] : a[3]); m.Show(); m.Forward(); Listen(app, l => { if (l == "front") m.Forward(); else if (l.StartsWith("fenn|") && l.Split('|').Length > 3) m.FromFenn(l.Split('|')); else if (l.StartsWith("drives|") && l.Length > 8) m.Watch(l.Substring(7)); else if (Testing) m.Test(l.Split('|')); }); app.Run(); return 0;
         }
         if (a.Length > 6 && a[0] == "nudge") {
             SetProcessDPIAware(); Theme.Set(a.Length > 7 ? a[7] : "", true); var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; var n = new Nudge(a); n.Show(); Listen(app, l => { var f = l.Split('|'); if (Testing && f[0] == "shot") n.Shot(Out.D64(f[1])); }); app.Run(); return 0;

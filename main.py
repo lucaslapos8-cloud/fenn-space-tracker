@@ -60,9 +60,8 @@ def all_drives():
 
 
 def drives():
-    """Those that are watched."""
-    out = all_drives()
-    return out if settings["drives"] == "all" else out[:1]
+    """Those that are watched. The others aren't even asked for their size: that could wake a sleeping hard disk."""
+    return all_drives() if settings["drives"] == "all" else [SYSTEM] if space_of(SYSTEM) else []
 
 
 def space_of(drive):
@@ -131,7 +130,7 @@ def note_free():
 def recall():
     """What Windows wrote down itself, for the time before this plugin was here and while it wasn't running."""
     def work():
-        for d in all_drives():         # the map can open all of them
+        for d in drives():
             try:
                 rows = space.past(app.data_dir, d)
             except Exception as e:
@@ -262,7 +261,9 @@ def look(drive):
 @app.on_message("looked")
 def on_looked(msg):
     state["scanning"] = ""
-    if msg["ok"]:
+    if not msg["ok"] and msg["drive"] not in drives():
+        pass            # switched off while it was looking
+    elif msg["ok"]:
         state["trouble"] = ""
         thin(msg["drive"])
         if msg["drive"] == SYSTEM:
@@ -412,7 +413,7 @@ window = space.Window(app.data_dir, lambda line: app._inbox.put({"type": "map", 
 
 def open_map(drive=None):
     read_news()
-    window.open(app.dark, drive or SYSTEM, settings["period"], look_line())
+    window.open(app.dark, drive or SYSTEM, settings["period"], look_line(), drives())
 
 
 @app.on_message("map")
@@ -541,6 +542,11 @@ choice("every", EVERY)
 def on_drives(e):
     settings["drives"] = "all" if e.get("value") else "system"
     save()
+    if settings["drives"] == "all":
+        recall()
+    elif state["scanning"] not in ("", SYSTEM):
+        space.stop_scan(state["scanning"])
+    window.send("drives|" + ",".join(drives()))
     draw()
 
 

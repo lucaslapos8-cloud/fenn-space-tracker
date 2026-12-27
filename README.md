@@ -51,7 +51,9 @@ and an emptied bin can't be restored. You decide, at your own risk; see [LICENSE
   that grew*.
 - A look at a drive with a million files takes about 5 to 10 seconds, every 3 hours by
   default, in Windows' background mode and never during full-screen games or films.
-- Hard disks can take a few minutes. A drive that needs longer than 40 seconds is looked at
+- Only drive C: is watched unless you switch on *All built-in drives*. The others are then left
+  alone completely, and the map doesn't offer them.
+- Hard disks can take a few minutes, and you can hear it. A drive that needs longer than 40 seconds is looked at
   once a day only.
 - A snapshot takes well under 1 MB. All of the last three days are kept, then one a day
   for a month, then one a week for half a year.
@@ -84,6 +86,12 @@ git clone https://github.com/lucaslapos8-cloud/fenn-space-tracker "$env:APPDATA\
 Needs Windows 10 or 11 and Python 3.8 or newer. No admin rights, nothing else is downloaded.
 
 ## Changelog
+
+### 1.0.1
+- With only drive C: watched, the map no longer offers the other drives.
+- Looking at a drive stops at once when you choose another one or close the map. Before, a
+  hard disk went on working for minutes.
+- Hard disks are read more gently.
 
 ### 1.0.0
 The first version: the bubble map, the timeline, the free space over time, themes, the
